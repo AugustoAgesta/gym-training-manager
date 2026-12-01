@@ -1,84 +1,49 @@
-#repes validas
-def es_valido_rango(valor):
-    """
-    Valida que el valor sea un numero entero positivo o un rango
-    valido de separado por un guion, ej: 6-8
-    """
-    partes = valor.split("-")
-    if len(partes) == 1:
-        return partes[0].isdigit() and int(partes[0]) > 0
-    elif len(partes) == 2:
-        return (partes[0].isdigit() and partes[1].isdigit() and int(partes[0]) > 0 and int(partes[1]) > 0)
-    else:
-        return False
-    
-#peso valido
+import math
+import re
+
+
+def _valores(valor, patron):
+    partes = valor.strip().replace(",", ".").split("-")
+    if len(partes) > 2 or not all(re.fullmatch(patron, p.strip()) for p in partes):
+        return []
+    numeros = [float(p) for p in partes]
+    return numeros if all(math.isfinite(n) for n in numeros) else []
+
+
+def es_valido_rango(valor, ordenado=False):
+    """Entero positivo o par. En un PR, 5-3 puede significar cinco series de tres."""
+    valores = _valores(valor, r"[0-9]+")
+    return bool(valores and min(valores) > 0 and (not ordenado or valores[0] <= valores[-1]))
+
+
 def es_valido_peso(valor):
-    """
-    Valida que el valor sea un numero positivo o un rango de numeros positivos
-    separados por un guion, ej: 70-75
-    """
-    
-    if valor == "-":
+    """Carga positiva, rango ascendente o guion para una carga sin especificar."""
+    if valor.strip() == "-":
         return True
-    
-    try:
-        partes = valor.split("-")
-        if len(partes) == 1:
-            peso = float(partes[0])
-            return peso > 0
-        elif len(partes) == 2:
-            peso1 = float(partes[0])   
-            peso2 = float(partes[1])
-            return peso1 > 0 and peso2 > 0
-        else:
-            return False
-    except ValueError:
-        return False
-    
-#RIR valido
+    valores = _valores(valor, r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+    return bool(valores and 0 < valores[0] <= valores[-1])
+
+
 def es_valido_rir(valor):
-    """RIR valido si es numero entero positivo, rango ej 2-3, o "-" para vacio."""
-    
-    if valor == "-":
+    """Repeticiones en reserva, como un entero, rango ascendente o guion."""
+    if valor.strip() == "-":
         return True
-    
-    partes = valor.split("-")
-    
-    if len(partes) == 1:
-        return partes[0].isdigit() and int(partes[0]) >= 0
-    elif len(partes) == 2:
-        return partes[0].isdigit() and partes[1].isdigit() and int(partes[0]) >= 0 and int(partes[1]) >= 0
-    
-    return False
-        
-#RPE valido
+    valores = _valores(valor, r"[0-9]+")
+    return bool(valores and 0 <= valores[0] <= valores[-1])
+
+
 def es_valido_rpe(valor):
-    """RPE valido si es del 0 a 10, rango ej 7-8, porcentaje ej: 15% o -14%, - vacio"""
-    
+    """RPE de 0 a 10, rango, ajuste porcentual con signo o guion."""
+    valor = valor.strip().replace(",", ".")
     if valor == "-":
         return True
-    
+    decimal = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
     if valor.endswith("%"):
-            valor1 = valor.replace("%", "")
-            try:
-                valor2 = float(valor1)
-                return True
-            except ValueError:
-                return False
-    
-    try:
-        partes = valor.split("-")
-        if len(partes) == 1:
-            rpe = float(partes[0])
-            return(rpe >= 0 and rpe <= 10) 
-        elif len(partes) == 2:
-            rpe1 = float(partes[0])
-            rpe2 = float(partes[1])
-            return((rpe1 >= 0 and rpe1 <= 10) and (rpe2 >= 0 and rpe2 <= 10) )
-    except ValueError:
-        return False
-    return False
+        numero = valor[:-1]
+        return bool(re.fullmatch(r"[+-]?" + decimal, numero) and math.isfinite(float(numero)))
+    valores = _valores(valor, decimal)
+    return bool(valores and 0 <= valores[0] <= valores[-1] <= 10)
+
 
 #datos ejercicio
 def cargar_ejercicio():

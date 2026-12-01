@@ -13,4 +13,6 @@ def get_ruta_bd():
     return os.path.join(directorio, "gimnasio.db")
 
 def get_db_connection():
-    return sqlite3.connect(get_ruta_bd())
+    conexion = sqlite3.connect(get_ruta_bd())
+    conexion.execute("PRAGMA foreign_keys = ON")
+    return conexion

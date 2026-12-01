@@ -1,3 +1,6 @@
+from contextlib import closing
+from typing import NamedTuple
+
 
 from database.conexion import get_db_connection
 from utils.validaciones import es_valido_rango, es_valido_peso, es_valido_rir, es_valido_rpe, cargar_ejercicio
@@ -592,3 +595,115 @@ def obtener_ejercicio_semana_ui(id_rutina, numero_sesion, numero_semana, nombre)
     ejercicios = cursor.fetchall()
     conexion.close()
     return ejercicios
+
+
+class Prescripcion(NamedTuple):
+    tipo: str
+    series: str
+    repeticiones: str
+    peso: str
+    rpe: str
+    rir: str
+
+    def validada(self):
+        if not es_valido_rango(self.series, ordenado=True):
+            raise ValueError("Ingresá una cantidad de series o un rango ascendente, por ejemplo 3-4.")
+        if not es_valido_rango(self.repeticiones, ordenado=True):
+            raise ValueError("Ingresá repeticiones o un rango ascendente, por ejemplo 6-8.")
+        peso, rpe, rir = (v.strip().replace(",", ".") or "-" for v in (self.peso, self.rpe, self.rir))
+        if not es_valido_peso(peso):
+            raise ValueError("El peso debe ser positivo. Podés usar un rango como 60-65.")
+        if not es_valido_rpe(rpe):
+            raise ValueError("Ingresá un RPE de 0 a 10, un rango o un ajuste porcentual.")
+        if not es_valido_rir(rir):
+            raise ValueError("El RIR debe ser un entero desde 0 o un rango ascendente.")
+        return Prescripcion(self.tipo, self.series.strip(), self.repeticiones.strip(), peso, rpe, rir)
+
+
+class EjercicioSesion(NamedTuple):
+    id: int
+    nombre: str
+    carga: Prescripcion
+
+
+def sesiones_de_semana(rutina_id, numero_semana):
+    """El ID de inserción conserva la posición de cada día de descanso."""
+    with closing(get_db_connection()) as db:
+        return db.execute("""
+            SELECT s.id, s.numero FROM sesiones s
+            JOIN semanas sm ON sm.id = s.semana_id
+            WHERE sm.rutina_id = ? AND sm.numero = ?
+            ORDER BY s.id
+        """, (rutina_id, numero_semana)).fetchall()
+
+
+def ejercicios_de_sesion(sesion_id):
+    with closing(get_db_connection()) as db:
+        filas = db.execute("""
+            SELECT id, nombre, COALESCE(tipo, 'normal'), series, repeticiones, peso, rpe, rir
+            FROM ejercicios WHERE sesion_id = ? ORDER BY id
+        """, (sesion_id,))
+        return [EjercicioSesion(f[0], f[1], Prescripcion(*f[2:])) for f in filas]
+
+
+def agregar_prescripciones(sesion_id, nombre, prescripciones, todas_las_semanas=False):
+    """Guarda todas las variantes y semanas como una única operación."""
+    nombre = nombre.strip()
+    if not nombre or not prescripciones:
+        raise ValueError("Ingresá el nombre y la prescripción del ejercicio.")
+    cargas = [p.validada() for p in prescripciones]
+    with closing(get_db_connection()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        sesion = db.execute("""
+            SELECT s.numero, sm.rutina_id FROM sesiones s
+            JOIN semanas sm ON sm.id = s.semana_id WHERE s.id = ?
+        """, (sesion_id,)).fetchone()
+        if sesion is None or sesion[0] == "REST":
+            raise ValueError("Elegí una sesión de entrenamiento.")
+        destinos = [(sesion_id,)]
+        if todas_las_semanas:
+            destinos = db.execute("""
+                SELECT s.id FROM sesiones s JOIN semanas sm ON sm.id = s.semana_id
+                WHERE s.numero = ? AND sm.rutina_id = ?
+            """, sesion).fetchall()
+        db.executemany("""
+            INSERT INTO ejercicios (sesion_id, nombre, tipo, series, repeticiones, peso, rpe, rir)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, ((destino, nombre, *p) for (destino,) in destinos for p in cargas))
+
+
+def actualizar_prescripcion(ejercicio_id, nombre, prescripcion):
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("Ingresá el nombre del ejercicio.")
+    datos = prescripcion.validada()
+    with closing(get_db_connection()) as db, db:
+        fila = db.execute("""
+            UPDATE ejercicios SET nombre = ?, tipo = ?, series = ?, repeticiones = ?,
+                                  peso = ?, rpe = ?, rir = ?
+            WHERE id = ?
+        """, (nombre, *datos, ejercicio_id))
+        if not fila.rowcount:
+            raise ValueError("Este ejercicio ya no existe.")
+
+
+def eliminar_prescripcion(ejercicio_id, todas_las_semanas=False):
+    """Por defecto elimina una fila; en todo el bloque exige el mismo nombre, tipo y sesión."""
+    with closing(get_db_connection()) as db, db:
+        if todas_las_semanas:
+            db.execute("""
+                DELETE FROM ejercicios WHERE id IN (
+                    SELECT e.id FROM ejercicios e
+                    JOIN sesiones s ON s.id = e.sesion_id
+                    JOIN semanas sm ON sm.id = s.semana_id
+                    JOIN ejercicios original ON original.id = ?
+                    JOIN sesiones origen ON origen.id = original.sesion_id
+                    JOIN semanas semana_origen ON semana_origen.id = origen.semana_id
+                    WHERE sm.rutina_id = semana_origen.rutina_id AND s.numero = origen.numero
+                    AND (sm.id != semana_origen.id OR e.id = original.id)
+                    AND e.nombre = original.nombre
+                    AND COALESCE(e.tipo, 'normal') = COALESCE(original.tipo, 'normal')
+                )
+            """, (ejercicio_id,))
+        else:
+            db.execute("DELETE FROM ejercicios WHERE id = ?", (ejercicio_id,))

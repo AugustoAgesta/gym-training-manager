@@ -1,8 +1,13 @@
+from contextlib import closing
 from database.conexion import get_db_connection
 
 def crear_tablas():
-    conexion = get_db_connection()
-    cursor = conexion.cursor()
+    with closing(get_db_connection()) as conexion, conexion:
+        conexion.execute("BEGIN IMMEDIATE")
+        _preparar_esquema(conexion)
+
+
+def _preparar_esquema(cursor):
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS atletas (
@@ -68,12 +73,6 @@ def crear_tablas():
         )
     """)
     
-    try:
+    columnas = {fila[1] for fila in cursor.execute("PRAGMA table_info(ejercicios)")}
+    if "tipo" not in columnas:
         cursor.execute("ALTER TABLE ejercicios ADD COLUMN tipo TEXT DEFAULT 'normal'")
-        conexion.commit()
-    except:
-        pass
-    
-    conexion.commit()
-    print("Base de datos lista.")
-    conexion.close()

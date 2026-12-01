@@ -1,3 +1,5 @@
+from contextlib import closing
+
 from database.conexion import get_db_connection
 
 #Registrar atleta
@@ -28,12 +30,21 @@ def registrar_atleta():
     
 #registrar atleta ui
 def crear_atleta_ui(nombre):
-    """Crea un atleta desde la interfaz"""
-    conexion = get_db_connection()
-    cursor = conexion.cursor()
-    cursor.execute("INSERT INTO atletas (nombre) VALUES (?)", (nombre,))
-    conexion.commit()
-    conexion.close()
+    """Crea un atleta y devuelve su identificador."""
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("Ingresá el nombre del atleta.")
+    with closing(get_db_connection()) as db, db:
+        return db.execute("INSERT INTO atletas (nombre) VALUES (?)", (nombre,)).lastrowid
+
+
+def editar_atleta_ui(id_atleta, nombre):
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("Ingresá el nombre del atleta.")
+    with closing(get_db_connection()) as db, db:
+        if not db.execute("UPDATE atletas SET nombre = ? WHERE id = ?", (nombre, id_atleta)).rowcount:
+            raise ValueError("El atleta ya no está disponible.")
     
 #ver atletas
 def ver_atletas():
@@ -95,17 +106,36 @@ def obtener_atletas():
     conexion.close()
     return atletas
 
-#Eliminar atleta y sus rutinas
+def obtener_plantel():
+    """Obtiene las cantidades sin multiplicar registros al cruzar rutinas y progreso."""
+    with closing(get_db_connection()) as db:
+        return db.execute("""
+            SELECT a.id, a.nombre, COALESCE(r.cantidad, 0), COALESCE(p.cantidad, 0)
+            FROM atletas a
+            LEFT JOIN (SELECT atleta_id, COUNT(*) AS cantidad FROM rutinas GROUP BY atleta_id) r
+                ON r.atleta_id = a.id
+            LEFT JOIN (SELECT atleta_id, COUNT(*) AS cantidad FROM progreso GROUP BY atleta_id) p
+                ON p.atleta_id = a.id
+            ORDER BY a.nombre COLLATE NOCASE, a.id
+        """).fetchall()
+
+
 def eliminar_atleta_ui(id_atleta):
-    """Elimina un atleta y todo su contenido"""
-    conexion = get_db_connection()
-    cursor = conexion.cursor()
-    
-    cursor.execute("DELETE FROM ejercicios WHERE sesion_id IN (SELECT id FROM sesiones WHERE semana_id IN (SELECT id FROM semanas WHERE rutina_id IN (SELECT id FROM rutinas WHERE atleta_id = ?)))", (id_atleta,))
-    cursor.execute("DELETE FROM sesiones WHERE semana_id IN (SELECT id FROM semanas WHERE rutina_id IN (SELECT id FROM rutinas WHERE atleta_id = ?))", (id_atleta,))
-    cursor.execute("DELETE FROM semanas WHERE rutina_id IN (SELECT id FROM rutinas WHERE atleta_id = ?)", (id_atleta,))
-    cursor.execute("DELETE FROM rutinas WHERE atleta_id = ?", (id_atleta,))
-    cursor.execute("DELETE FROM atletas WHERE id = ?", (id_atleta,))
-    
-    conexion.commit()
-    conexion.close()
+    """Elimina también los entrenamientos y el historial, en una sola transacción."""
+    with closing(get_db_connection()) as db, db:
+        db.execute("""
+            DELETE FROM ejercicios WHERE sesion_id IN (
+                SELECT s.id FROM sesiones s JOIN semanas w ON w.id = s.semana_id
+                JOIN rutinas r ON r.id = w.rutina_id WHERE r.atleta_id = ?
+            )
+        """, (id_atleta,))
+        db.execute("""
+            DELETE FROM sesiones WHERE semana_id IN (
+                SELECT w.id FROM semanas w JOIN rutinas r ON r.id = w.rutina_id
+                WHERE r.atleta_id = ?
+            )
+        """, (id_atleta,))
+        db.execute("DELETE FROM semanas WHERE rutina_id IN (SELECT id FROM rutinas WHERE atleta_id = ?)", (id_atleta,))
+        db.execute("DELETE FROM rutinas WHERE atleta_id = ?", (id_atleta,))
+        db.execute("DELETE FROM progreso WHERE atleta_id = ?", (id_atleta,))
+        db.execute("DELETE FROM atletas WHERE id = ?", (id_atleta,))

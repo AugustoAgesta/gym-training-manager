@@ -1,4 +1,4 @@
-#  Gestor de Entrenamientos
+# Power Wolf · Gestor de Entrenamientos
 
 Aplicación de escritorio para gestionar atletas, rutinas de entrenamiento y progreso en powerlifting. Desarrollada en Python con interfaz gráfica usando CustomTkinter.
 
@@ -8,23 +8,24 @@ Este es mi primer proyecto en Python y mi primera pieza de portfolio. Lo desarro
 
 ##  Funcionalidades
 
-- **Gestión de atletas:** crear, editar y eliminar atletas.
-- **Gestión de rutinas:** rutinas organizadas por semanas y sesiones, con soporte para días de descanso (REST DAY).
-- **Gestión de ejercicios:** soporte para series normales, top set y back off, con edición independiente por semana.
-- **Seguimiento de progreso:** registro histórico de peso, PR, 1RM, RPE y RIR por ejercicio.
-- **Búsqueda en tiempo real:** filtrado de registros de progreso por nombre de ejercicio.
-- **Gráficas de evolución:** visualización de progreso (peso o 1RM) a lo largo del tiempo con matplotlib.
-- **Interfaz personalizada:** fondo dinámico, modo claro/oscuro automático según el sistema, ícono propio.
+- **Inicio.** Consultá las cantidades de atletas, rutinas y registros. Desde la actividad reciente podés abrir un bloque o el historial de su atleta.
+- **Atletas.** Buscá por nombre, editá una ficha o abrí sus rutinas y marcas. La eliminación pide confirmación e incluye el historial asociado.
+- **Rutinas.** Creá un bloque con semanas, sesiones y descansos. Duplicalo para el mismo atleta u otro y ajustá las cargas de la copia de forma independiente.
+- **Ejercicios.** Cargá series normales, top set y back off. Podés agregar variantes juntas, repetir una prescripción en el bloque o modificar una sola semana.
+- **Progreso.** Registrá y editá peso, PR, 1RM, RPE, RIR y notas. Filtrá por ejercicio o período y exportá los resultados a CSV. La gráfica de peso o 1RM indica cuántos registros tienen una fecha y una carga puntual utilizables.
+- **Datos y respaldos.** Guardá una copia verificada de SQLite. Si una versión anterior dejó registros sin atleta, podés revisarlos y asignarlos de a uno.
 
 ##  Capturas de pantalla
 
-| Menú principal | Detalle de rutina |
+Pantallas de la aplicación con datos ficticios.
+
+| Panel de inicio | Detalle de rutina |
 |---|---|
-| ![Menú principal](capturas/1.png) | ![Rutina](capturas/2.png) |
+| ![Panel de entrenamiento](capturas/panel.png) | ![Semana y sesión de un bloque](capturas/bloque.png) |
 
 | Mi Progreso | Gráfica de evolución |
 |---|---|
-| ![Progreso](capturas/3.png) | ![Gráfica](capturas/4.png) |
+| ![Historial filtrable](capturas/historial.png) | ![Evolución de sentadilla](capturas/evolucion.png) |
 
 ##  Proceso de diseño
 
@@ -51,9 +52,13 @@ gimnasio-app/
     ui/             # Interfaz gráfica (CustomTkinter)
 ```
 
-Los `models` no conocen nada de la interfaz gráfica, y la UI no ejecuta queries SQL directamente. Las funciones de los modelos usadas por la interfaz tienen el sufijo `_ui` para diferenciarlas de las versiones de consola.
+Los modelos y la capa de datos manejan las consultas y transacciones SQLite. La interfaz arma las pantallas de escritorio y conserva el modo claro u oscuro del sistema.
 
 ##  Cómo correrlo
+
+En la versión preparada para Windows, abrí **Power Wolf.exe** con doble clic. El programa lee `gimnasio.db` de la carpeta del ejecutable. Si lo llevás a otro equipo, colocá una copia de tu base en esa carpeta para continuar con el mismo historial.
+
+También podés ejecutar la aplicación desde el código fuente.
 
 1. Cloná el repositorio:
 ```bash
@@ -63,7 +68,7 @@ cd gym-training-manager
 
 2. Instalá las dependencias:
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 3. Ejecutá la aplicación:
@@ -71,7 +76,19 @@ pip install -r requirements.txt
 python main.py
 ```
 
-La base de datos se crea automáticamente la primera vez que se ejecuta.
+En Windows también podés usar `Abrir gestor.cmd` después de instalar las dependencias. Si la carpeta del programa está vacía de datos, Power Wolf crea la base al abrirse.
+
+## Copias de seguridad
+
+Desde **Datos → Guardar una copia** elegí la carpeta de destino. Cada respaldo recibe un nombre con la fecha y la hora. Para recuperar una copia, cerrá el programa, conservá la base actual en otra carpeta y colocá el respaldo junto al ejecutable o a `main.py` con el nombre `gimnasio.db`.
+
+## Pruebas
+
+Las pruebas de regresión usan bases temporales y se ejecutan desde la raíz del proyecto.
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ##  Autor
 

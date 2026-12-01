@@ -1,17 +1,14 @@
+from contextlib import closing
+
 from database.conexion import get_db_connection
-from utils.validaciones import es_valido_rango, es_valido_peso
 from models.atleta import seleccionar_atleta
 
 #crear rutina
 def crear_rutina():
     """Crea una nueva rutina en la BD"""
-    conexion = get_db_connection()
-    cursor = conexion.cursor()
-    
     id_atleta = seleccionar_atleta()
     
     if id_atleta == None:
-        conexion.close()
         return
     
     nombre_rutina = input("Nombre de la rutina/protocolo: ")
@@ -26,13 +23,8 @@ def crear_rutina():
     if confirmacion == "n": 
         print("Creacion de rutina cancelada.")
         salida = input("Presiona Enter para continuar...")
-        conexion.close()
         return      
     else:
-        cursor.execute("INSERT INTO rutinas (nombre, atleta_id) VALUES (?, ?)", (nombre_rutina, id_atleta,))
-        conexion.commit()
-        id_rutina = cursor.lastrowid
-        
         cantidad_semanas = input("Cuantas semanas tendra el bloque?: ")
         while not cantidad_semanas.isdigit() or int(cantidad_semanas) <= 0:
             print("La cantidad de semanas debe ser numero y al menos 1.")
@@ -53,6 +45,7 @@ def crear_rutina():
             print("Opcion no valida. Ingresa 's' para confirmar o 'n' para denegar.")
             restday = input().lower() 
             
+        donde = 0
         if restday == "s":
             donde = input("Despues de que sesion va el rest day?: ")
             while not donde.isdigit() or not (1 <= int(donde) <= cant_sesiones):
@@ -60,40 +53,69 @@ def crear_rutina():
                 donde = input("Despues de que sesion va el rest day?: ")
             donde = int(donde)
             
-        for i in range(1, cantidad_semanas + 1):
-            cursor.execute("INSERT INTO semanas (rutina_id, numero) VALUES (?, ?)", (id_rutina, i))
-            id_semana = cursor.lastrowid
-            
-            for j in range(1, cant_sesiones + 1):
-                cursor.execute("INSERT INTO sesiones (semana_id, numero) VALUES (?, ?)", (id_semana, str(j)))   
-                if (restday == "s" and j == donde):  
-                    cursor.execute("INSERT INTO sesiones (semana_id, numero) VALUES (?, ?)", (id_semana, "REST"))  
-                      
-        conexion.commit()
-        salida = input("Rutina creada. Presiona Enter para continuar...")
-    conexion.close()
+        try:
+            crear_rutina_ui(id_atleta, nombre_rutina, cantidad_semanas, cant_sesiones, restday == "s", donde)
+        except ValueError as error:
+            print(error)
+            return
+        input("Rutina creada. Presiona Enter para continuar...")
 
 #Crear rutina desde interfaz
 def crear_rutina_ui(id_atleta, nombre_rutina, cantidad_semanas, cant_sesiones, tiene_rest, donde):
-    """Crea una rutina desde la interfaz gráfica"""
-    conexion = get_db_connection()
-    cursor = conexion.cursor()
-    
-    cursor.execute("INSERT INTO rutinas (nombre, atleta_id) VALUES (?, ?)", (nombre_rutina, id_atleta,))
-    conexion.commit()
-    id_rutina = cursor.lastrowid
-    
-    for i in range(1, cantidad_semanas + 1):
-        cursor.execute("INSERT INTO semanas (rutina_id, numero) VALUES (?, ?)", (id_rutina, i))
-        id_semana = cursor.lastrowid
-        
-        for j in range(1, cant_sesiones + 1):
-            cursor.execute("INSERT INTO sesiones (semana_id, numero) VALUES (?, ?)", (id_semana, str(j)))
-            if tiene_rest and j == donde:
-                cursor.execute("INSERT INTO sesiones (semana_id, numero) VALUES (?, ?)", (id_semana, "REST"))
-    
-    conexion.commit()
-    conexion.close()
+    """Crea el bloque completo o revierte toda la operación."""
+    if not isinstance(cantidad_semanas, int) or cantidad_semanas < 1:
+        raise ValueError("Ingresá una cantidad de semanas mayor que cero.")
+    if not isinstance(cant_sesiones, int) or cant_sesiones < 1:
+        raise ValueError("Ingresá una cantidad de sesiones mayor que cero.")
+    if tiene_rest and (not isinstance(donde, int) or not 1 <= donde <= cant_sesiones):
+        raise ValueError("El descanso debe ir después de una sesión de la semana.")
+    if cantidad_semanas * (cant_sesiones + bool(tiene_rest)) > 10_000:
+        raise ValueError("El bloque supera las 10.000 sesiones. Revisá las cantidades.")
+
+    with closing(get_db_connection()) as db, db:
+        id_rutina = _insertar_rutina(db, id_atleta, nombre_rutina)
+        dias = [str(numero) for numero in range(1, cant_sesiones + 1)]
+        if tiene_rest:
+            dias.insert(donde, "REST")
+        for semana in range(1, cantidad_semanas + 1):
+            id_semana = db.execute("INSERT INTO semanas (rutina_id, numero) VALUES (?, ?)", (id_rutina, semana)).lastrowid
+            db.executemany("INSERT INTO sesiones (semana_id, numero) VALUES (?, ?)", ((id_semana, dia) for dia in dias))
+        return id_rutina
+
+
+def _insertar_rutina(db, id_atleta, nombre):
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("Ingresá el nombre de la rutina.")
+    # La comprobación y el alta usan la misma sentencia, incluso en bases antiguas.
+    cursor = db.execute("""
+        INSERT INTO rutinas (nombre, atleta_id)
+        SELECT ?, id FROM atletas WHERE id = ?
+    """, (nombre, id_atleta))
+    if not cursor.rowcount:
+        raise ValueError("El atleta ya no está disponible.")
+    return cursor.lastrowid
+
+
+def duplicar_rutina_ui(id_origen, id_atleta, nombre):
+    """Copia la estructura, los descansos y las variantes de cada semana a un bloque independiente."""
+    with closing(get_db_connection()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM rutinas WHERE id = ?", (id_origen,)).fetchone():
+            raise ValueError("La rutina de origen ya no está disponible.")
+        id_nueva = _insertar_rutina(db, id_atleta, nombre)
+        semanas = db.execute("SELECT id, numero FROM semanas WHERE rutina_id = ? ORDER BY numero, id", (id_origen,))
+        for id_semana, numero_semana in semanas:
+            nueva_semana = db.execute("INSERT INTO semanas (rutina_id, numero) VALUES (?, ?)", (id_nueva, numero_semana)).lastrowid
+            sesiones = db.execute("SELECT id, numero FROM sesiones WHERE semana_id = ? ORDER BY id", (id_semana,))
+            for id_sesion, numero_sesion in sesiones:
+                nueva_sesion = db.execute("INSERT INTO sesiones (semana_id, numero) VALUES (?, ?)", (nueva_semana, numero_sesion)).lastrowid
+                db.execute("""
+                    INSERT INTO ejercicios (sesion_id, nombre, series, repeticiones, peso, rpe, rir, tipo)
+                    SELECT ?, nombre, series, repeticiones, peso, rpe, rir, tipo
+                    FROM ejercicios WHERE sesion_id = ? ORDER BY id
+                """, (nueva_sesion, id_sesion))
+        return id_nueva
 
 #ver rutinas
 def ver_rutinas():
@@ -192,17 +214,12 @@ def eliminar_rutina():
 
 #Eliminar rutina ui
 def eliminar_rutina_por_id(id_rutina):
-    """Elimina una rutina y todo su contenido desde ui"""
-    conexion = get_db_connection()
-    cursor = conexion.cursor()
-    
-    cursor.execute("DELETE FROM ejercicios WHERE sesion_id IN (SELECT id FROM sesiones WHERE semana_id IN (SELECT id FROM semanas WHERE rutina_id = ?))", (id_rutina,))
-    cursor.execute("DELETE FROM sesiones WHERE semana_id IN (SELECT id FROM semanas WHERE rutina_id = ?)", (id_rutina,))
-    cursor.execute("DELETE FROM semanas WHERE rutina_id = ?", (id_rutina,))
-    cursor.execute("DELETE FROM rutinas WHERE id = ?", (id_rutina,))
-    
-    conexion.commit()
-    conexion.close()
+    """Elimina una rutina y todo su contenido desde la interfaz."""
+    with closing(get_db_connection()) as db, db:
+        db.execute("DELETE FROM ejercicios WHERE sesion_id IN (SELECT id FROM sesiones WHERE semana_id IN (SELECT id FROM semanas WHERE rutina_id = ?))", (id_rutina,))
+        db.execute("DELETE FROM sesiones WHERE semana_id IN (SELECT id FROM semanas WHERE rutina_id = ?)", (id_rutina,))
+        db.execute("DELETE FROM semanas WHERE rutina_id = ?", (id_rutina,))
+        db.execute("DELETE FROM rutinas WHERE id = ?", (id_rutina,))
     
 #editar rutina
 def editar_rutina():
@@ -261,12 +278,26 @@ def editar_rutina():
         
 #editar rutina ui
 def editar_rutina_ui(id_rutina, nuevo_nombre):
-    """Edita el nombre de una rutina"""
-    conexion = get_db_connection()
-    cursor = conexion.cursor()
-    cursor.execute("UPDATE rutinas SET nombre = ? WHERE id = ?", (nuevo_nombre, id_rutina))
-    conexion.commit()
-    conexion.close()
+    nuevo_nombre = nuevo_nombre.strip()
+    if not nuevo_nombre:
+        raise ValueError("Ingresá el nombre de la rutina.")
+    with closing(get_db_connection()) as db, db:
+        if not db.execute("UPDATE rutinas SET nombre = ? WHERE id = ?", (nuevo_nombre, id_rutina)).rowcount:
+            raise ValueError("La rutina ya no está disponible.")
+
+
+def obtener_catalogo_rutinas():
+    """Lista las rutinas por propietario, con semanas y sesiones de entrenamiento."""
+    with closing(get_db_connection()) as db:
+        return db.execute("""
+            SELECT r.id, r.nombre, a.id, a.nombre, COUNT(DISTINCT w.id),
+                   COUNT(CASE WHEN s.numero != 'REST' THEN 1 END)
+            FROM rutinas r JOIN atletas a ON a.id = r.atleta_id
+            LEFT JOIN semanas w ON w.rutina_id = r.id
+            LEFT JOIN sesiones s ON s.semana_id = w.id
+            GROUP BY r.id
+            ORDER BY a.nombre COLLATE NOCASE, r.nombre COLLATE NOCASE, r.id
+        """).fetchall()
 
 #obtener rutinas
 def obtener_rutinas():
